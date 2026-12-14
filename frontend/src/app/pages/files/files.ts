@@ -1,7 +1,7 @@
 
 import { Component, OnInit, inject, ChangeDetectorRef } from '@angular/core';
 import { DatePipe } from '@angular/common';
-import { forkJoin, of, switchMap } from 'rxjs';
+import { catchError, concatMap, forkJoin, from, of, switchMap, toArray } from 'rxjs';
 
 import { FilesService } from '../../services/files.service';
 import { Folder, CloudFile } from '../../models/files.models';
@@ -325,46 +325,84 @@ deleteFile(file: CloudFile): void {
 
   // Refreshes the currently opened folder.
   refresh(): void {
-  if (!this.currentFolder || this.isLoading) return;
+    if (!this.currentFolder || this.isLoading) return;
 
-  const folderId = this.currentFolder.id;
-  const isRoot = this.breadcrumbs.length === 1;
+    const folderId = this.currentFolder.id;
+    const isRoot = this.breadcrumbs.length === 1;
 
-  this.isLoading = true;
-  this.errorMessage = '';
+    this.isLoading = true;
+    this.errorMessage = '';
 
-  const folder$ = isRoot
-    ? this.filesService.readRootFolder()
-    : this.filesService.readFolder(folderId);
+    const folder$ = isRoot
+      ? this.filesService.readRootFolder()
+      : this.filesService.readFolder(folderId);
 
-  folder$.pipe(
-    switchMap(folder =>
-      this.loadFolderContents(folder).pipe(
-        switchMap(result => of({ folder, result }))
+    folder$.pipe(
+      switchMap(folder =>
+        this.loadFolderContents(folder).pipe(
+          switchMap(result => of({ folder, result }))
+        )
       )
-    )
-  ).subscribe({
-    next: ({ folder, result }) => {
-      this.currentFolder = folder;
+    ).subscribe({
+      next: ({ folder, result }) => {
+        this.currentFolder = folder;
 
-      this.breadcrumbs = this.breadcrumbs.map((item, index) =>
-        index === this.breadcrumbs.length - 1 ? folder : item
-      );
+        this.breadcrumbs = this.breadcrumbs.map((item, index) =>
+          index === this.breadcrumbs.length - 1 ? folder : item
+        );
 
-      this.folders = result.folders;
-      this.files = result.files;
+        this.folders = result.folders;
+        this.files = result.files;
 
-      this.isLoading = false;
+        this.isLoading = false;
+        this.cdr.markForCheck();
+      },
+      error: error => {
+        console.error('Error refreshing folder:', error);
+
+        this.errorMessage = 'Failed to load folder contents.';
+        this.isLoading = false;
+
+        this.cdr.markForCheck();
+      }
+    });
+  }
+
+  isUploading = false;
+  uploadErrorMessage = '';
+
+  onFilesSelected(event: Event): void {
+    const input = event.target as HTMLInputElement;
+    const selected = Array.from(input.files ?? []);
+    input.value = ''; // allows re-selecting the same file
+
+    if (!selected.length || !this.currentFolder || this.isUploading) return;
+
+    const parentId = this.currentFolder.id;
+    const failed: string[] = [];
+
+    this.isUploading = true;
+    this.uploadErrorMessage = '';
+
+    // sequential, because each create $pushes onto the same parent document
+    from(selected).pipe(
+      concatMap(file =>
+        this.filesService.createFile({ name: file.name, parentId }).pipe(
+          catchError(error => {
+            console.error('Error uploading file:', file.name, error);
+            failed.push(file.name);
+            return of(null);
+          })
+        )
+      ),
+      toArray()
+    ).subscribe(() => {
+      this.isUploading = false;
+      if (failed.length) {
+        this.uploadErrorMessage = `Failed to upload: ${failed.join(', ')}`;
+      }
       this.cdr.markForCheck();
-    },
-    error: error => {
-      console.error('Error refreshing folder:', error);
-
-      this.errorMessage = 'Failed to load folder contents.';
-      this.isLoading = false;
-
-      this.cdr.markForCheck();
-    }
-  });
-}
+      this.refresh();
+    });
+  }
 }

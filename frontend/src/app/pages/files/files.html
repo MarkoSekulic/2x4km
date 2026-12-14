@@ -83,6 +83,17 @@
       <span class="material-symbols-outlined">create_new_folder</span>
       New folder
     </button>
+    
+    <input #fileInput type="file" multiple hidden (change)="onFilesSelected($event)" />
+
+    <button
+      class="action-button"
+      (click)="fileInput.click()"
+      [disabled]="isLoading || isUploading || !currentFolder"
+    >
+      <span class="material-symbols-outlined">upload_file</span>
+      {{ isUploading ? 'Uploading...' : 'Upload' }}
+    </button>
   </div>
   @if (showRenameModal) {
   <div class="modal-backdrop" (click)="closeRenameModal()">
@@ -172,6 +183,9 @@
   <div class="message-state error">
     {{ deleteErrorMessage }}
   </div>
+}
+@if (uploadErrorMessage) {
+  <p class="message-state error">{{ uploadErrorMessage }}</p>
 }
 
   @if (isLoading) {
