@@ -7,7 +7,9 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"encoding/hex"
+	"errors"
 	"proto/notifications-service"
+	"strings"
 
 	"github.com/gocql/gocql"
 	"github.com/golang-jwt/jwt/v5"
@@ -33,6 +35,13 @@ func InitHandler(repo *repo.NotificationsRepository, cfg *config.NotificationCon
 
 func (h NotificationsHandler) Greet(ctx context.Context, request *notifications.Empty) (*notifications.Empty, error) {
 	return &notifications.Empty{}, nil
+}
+
+var tables = []string{
+	"notifications_by_user",
+	"notifications_by_user_type",
+	"notifications_by_user_actor",
+	"notifications_by_user_file",
 }
 
 func (h NotificationsHandler) GetNotifications(ctx context.Context, request *notifications.Empty) (*notifications.NotificationsResponse, error) {
@@ -93,16 +102,60 @@ func (h NotificationsHandler) GetNotifications(ctx context.Context, request *not
 	return &notifications.NotificationsResponse{Notifications: notifs}, nil
 }
 
-func (h NotificationsHandler) Notify(ctx context.Context, request *notifications.Empty) (*notifications.Empty, error) {
+func (h NotificationsHandler) InnerNotify(ctx context.Context, request *notifications.NotifyRequest) (*notifications.Empty, error) {
 
-	// id := gocql.TimeUUID()
-	// b := session.NewBatch(gocql.LoggedBatch)
-	// b.Query(`INSERT INTO notifications_by_user (user_id, notified_at, type, by_user_id, by_user_name, f_type, f_id, f_name, added_f_id, added_f_name)
-	// 		VALUES (?,?,?,?,?,?,?,?,?,?)`, uid, id, typ, byID, byName, fType, fID, fName, addedID, addedName)
-	// // ...same values into the other three tables
-	// err := session.ExecuteBatch(b)
+	if request == nil {
+		return nil, status.Error(codes.InvalidArgument, "Invalid request")
+	}
 
-	return nil, status.Error(codes.Unimplemented, "method Notify not implemented")
+	if strings.TrimSpace(request.UserId) == "" {
+		return nil, status.Error(codes.InvalidArgument, "Missing recipient")
+	}
+	if strings.TrimSpace(request.ByUserId) == "" || strings.TrimSpace(request.ByUserName) == "" {
+		return nil, status.Error(codes.InvalidArgument, "Missing sender")
+	}
+	if strings.TrimSpace(request.FId) == "" || strings.TrimSpace(request.FName) == "" {
+		return nil, status.Error(codes.InvalidArgument, "Missing file or folder")
+	}
+	if request.FType != "file" && request.FType != "folder" {
+		return nil, status.Error(codes.InvalidArgument, "Invalid item type")
+	}
+
+	switch request.Type {
+	case "shared", "updated":
+		if request.AddedFId != "" || request.AddedFName != "" {
+			return nil, status.Error(codes.InvalidArgument, "Unexpected added item")
+		}
+	case "added":
+		if strings.TrimSpace(request.AddedFId) == "" || strings.TrimSpace(request.AddedFName) == "" {
+			return nil, status.Error(codes.InvalidArgument, "Missing added item")
+		}
+	default:
+		return nil, status.Error(codes.InvalidArgument, "Invalid notification type")
+	}
+
+	notified_at := gocql.TimeUUID()
+	b := h.repo.NewBatch(gocql.LoggedBatch)
+
+	for _, table := range tables {
+		b.Query(`INSERT INTO `+table+` (user_id, notified_at, n_type, by_user_id, by_user_name, f_type, f_id, f_name, added_f_id, added_f_name)
+                VALUES (?,?,?,?,?,?,?,?,?,?)`,
+			request.UserId, notified_at, request.Type, request.ByUserId, request.ByUserName,
+			request.FType, request.FId, request.FName, request.AddedFId, request.AddedFName)
+	}
+
+	err := h.repo.ExecuteBatch(b)
+	if err != nil {
+		switch {
+		case errors.Is(err, gocql.ErrNoConnections),
+			errors.Is(err, gocql.ErrUnavailable),
+			errors.Is(err, gocql.ErrTimeoutNoResponse):
+			return nil, status.Error(codes.Unavailable, "Service busy, please try again")
+		default:
+			return nil, err // status.Error(codes.Internal, "Something went wrong")
+		}
+	}
+	return &notifications.Empty{}, nil
 }
 
 // SELECT * FROM notifications_by_user       WHERE user_id = ? LIMIT 50;

@@ -17,7 +17,7 @@ service NotificationsService {
       get: "/notification/me"
     };
   }
-  rpc Notify(Empty) returns (Empty) {
+  rpc InnerNotify(NotifyRequest) returns (Empty) {
     option (google.api.http) = {
       post: "/notification/notify"
       body: "*"
@@ -43,4 +43,16 @@ message Notification {
   string f_name       = 8;
   string added_f_id   = 9;  // empty when type != "added"
   string added_f_name = 10; // empty when type != "added"
+}
+
+message NotifyRequest {
+  string user_id      = 1;
+  string type         = 2;  // "shared" | "added" | "updated"
+  string by_user_id   = 3;
+  string by_user_name = 4;
+  string f_type       = 5;  // "file" | "folder"
+  string f_id         = 6;
+  string f_name       = 7;
+  string added_f_id   = 8;  // empty when type != "added"
+  string added_f_name = 9;  // empty when type != "added"
 }
